@@ -273,10 +273,14 @@ class AdapterItem(BaseModel):
     name: str
     status: str
     host_patterns: dict
+    #: 可执行定义：{base: 复用哪个内置实现, selectors: 选择器覆盖}。空表示还没配置。
+    adapter_config: dict = Field(default_factory=dict)
 
 
 class AdapterListOut(BaseModel):
     items: list[AdapterItem]
+    #: 插件内置实现清单，控制台用它渲染"复用实现"下拉框
+    implementations: list[dict[str, str]] = Field(default_factory=list)
 
 
 class AdapterSaveIn(BaseModel):
@@ -284,12 +288,14 @@ class AdapterSaveIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     status: str = Field(default="enabled", min_length=1, max_length=50)
     host_patterns: dict = Field(default_factory=dict)
+    adapter_config: dict = Field(default_factory=dict)
 
 
 class AdapterUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     status: str | None = Field(default=None, min_length=1, max_length=50)
     host_patterns: dict | None = None
+    adapter_config: dict | None = None
 
 
 class AdapterDeleteOut(BaseModel):

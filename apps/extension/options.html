@@ -41,6 +41,13 @@
           <label class="adapter-option"><input id="privacyMode" type="checkbox" /> 隐私模式：禁用截图存证（笔记与字幕采集不受影响）</label>
         </section>
         <section>
+          <h2>控制台站点适配器</h2>
+          <p class="hint">在控制台「系统设置 → 站点适配器」里维护的公共适配器，团队共享。按域名规则匹配站点，复用内置实现采集，必要时可用选择器覆盖。</p>
+          <div id="serverAdapterList"></div>
+          <button id="syncAdapters" type="button" style="background:#5b6b7d">立即同步</button>
+          <p id="syncStatus" class="hint"></p>
+        </section>
+        <section>
           <h2>自定义站点</h2>
           <p class="hint">为不在内置列表里的学习站点填写 CSS selector。选择器只在对应域名下生效，视频/字幕可留空使用默认规则。</p>
           <div id="customAdapterList"></div>

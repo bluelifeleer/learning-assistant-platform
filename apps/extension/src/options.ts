@@ -10,10 +10,14 @@ import { scheduleReviewReminder } from "./backgroundReviewReminder";
 import { flushOfflineQueue, pendingOfflineCount } from "./offlineQueue";
 import { saveConfigAndReportBinding } from "./optionsActions";
 import { reportOptionsHeartbeat } from "./pluginHeartbeat";
+import { syncServerAdapters } from "./serverAdapters";
 
 const apiBaseUrlInput = document.querySelector<HTMLInputElement>("#apiBaseUrl");
 const apiTokenInput = document.querySelector<HTMLInputElement>("#apiToken");
 const adapterList = document.querySelector<HTMLDivElement>("#adapterList");
+const serverAdapterList = document.querySelector<HTMLDivElement>("#serverAdapterList");
+const syncAdaptersButton = document.querySelector<HTMLButtonElement>("#syncAdapters");
+const syncStatus = document.querySelector<HTMLParagraphElement>("#syncStatus");
 const customAdapterList = document.querySelector<HTMLDivElement>("#customAdapterList");
 const addCustomAdapterButton = document.querySelector<HTMLButtonElement>("#addCustomAdapter");
 const status = document.querySelector<HTMLParagraphElement>("#status");
@@ -35,6 +39,13 @@ const selectorStatus = document.querySelector<HTMLParagraphElement>("#selectorSt
 
 let customAdapters: CustomAdapterConfig[] = [];
 let editingCustomId: string | null = null;
+/**
+ * 从控制台同步来的站点适配器。
+ *
+ * 它不在选项页里编辑（由后台定时同步），但表单保存会把整份配置写回存储，
+ * 所以必须在这里保留住，否则用户点一次「保存配置」就把同步结果清空了。
+ */
+let serverAdapters: ExtensionConfig["serverAdapters"] = [];
 
 function setStatus(message: string): void {
   if (status) status.textContent = message;
@@ -112,6 +123,57 @@ function renderAdapters(enabledAdapters: string[]): void {
     label.appendChild(checkbox);
     label.append(` ${adapter.name} (${adapter.id})`);
     adapterList.appendChild(label);
+  }
+}
+
+/**
+ * 渲染从控制台同步下来的站点适配器。
+ *
+ * 这份列表由服务端下发（控制台统一维护），和上面的内置 adapter 分开展示——
+ * 内置的是插件自带的，服务器端的是控制台里配置后同步过来的。
+ */
+function renderServerAdapters(config: ExtensionConfig): void {
+  if (!serverAdapterList) return;
+  serverAdapterList.replaceChildren();
+  const items = config.serverAdapters ?? [];
+  if (items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "还没有从控制台同步到站点适配器。在控制台「系统设置 → 站点适配器」新增后，点上方「立即同步」。";
+    serverAdapterList.appendChild(empty);
+    return;
+  }
+  for (const adapter of items) {
+    const item = document.createElement("div");
+    item.className = "custom-adapter-item";
+    const title = document.createElement("strong");
+    title.textContent = adapter.name;
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = `${adapter.id} · ${adapter.hosts.join(", ")} · 复用 ${adapter.base}`;
+    const spacer = document.createElement("span");
+    spacer.className = "spacer";
+    item.appendChild(title);
+    item.appendChild(meta);
+    item.appendChild(spacer);
+    serverAdapterList.appendChild(item);
+  }
+}
+
+async function runAdapterSync(config: ExtensionConfig): Promise<void> {
+  if (syncStatus) syncStatus.textContent = "正在同步控制台的站点适配器...";
+  try {
+    const result = await syncServerAdapters(config);
+    if (!result.attempted) {
+      if (syncStatus) syncStatus.textContent = "未填写插件 Token，无法同步站点适配器";
+      return;
+    }
+    const next = await loadExtensionConfig();
+    serverAdapters = next.serverAdapters;
+    renderServerAdapters(next);
+    if (syncStatus) syncStatus.textContent = `已同步 ${result.count} 个站点适配器`;
+  } catch (error: unknown) {
+    if (syncStatus) syncStatus.textContent = error instanceof Error ? error.message : "同步失败";
   }
 }
 
@@ -235,6 +297,7 @@ function readFormConfig(): ExtensionConfig {
     apiToken: apiTokenInput?.value ?? "",
     enabledAdapters,
     customAdapters,
+    serverAdapters,
     articleCapture: articleCaptureInput?.checked === true,
     pausedSites: (pausedSitesInput?.value ?? "").split(/[\n,]/).map((item) => item.trim()).filter(Boolean),
     privacyMode: privacyModeInput?.checked === true,
@@ -250,6 +313,8 @@ async function init(): Promise<void> {
   renderAdapters(config.enabledAdapters);
   customAdapters = config.customAdapters;
   renderCustomAdapters();
+  serverAdapters = config.serverAdapters;
+  renderServerAdapters(config);
   if (extensionVersion) extensionVersion.textContent = chrome.runtime.getManifest().version;
   if (articleCaptureInput) articleCaptureInput.checked = config.articleCapture === true;
   if (pausedSitesInput) pausedSitesInput.value = (config.pausedSites ?? []).join("\n");
@@ -271,7 +336,12 @@ form?.addEventListener("submit", (event) => {
       // 保存后立即按新时间重排，不用等 service worker 重启
       return scheduleReviewReminder();
     })
+    .then(() => runAdapterSync(config))
     .catch((error: unknown) => setStatus(error instanceof Error ? error.message : "配置保存失败"));
+});
+
+syncAdaptersButton?.addEventListener("click", () => {
+  void runAdapterSync(readFormConfig());
 });
 
 testButton?.addEventListener("click", () => {

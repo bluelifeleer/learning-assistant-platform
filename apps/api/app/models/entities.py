@@ -111,6 +111,9 @@ class Site(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     host_patterns: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(50), default="enabled")
+    # 适配器的可执行定义:{base: 复用哪个内置实现, selectors: 可选的选择器覆盖}。
+    # 没有这一列时插件无从判断该站点该用什么方式采集——只有 id 和域名是不够的。
+    adapter_config: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class Course(Base, TimestampMixin):

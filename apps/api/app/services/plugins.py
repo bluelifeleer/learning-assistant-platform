@@ -15,6 +15,7 @@ from app.schemas.plugins import (
     PluginStatusOut,
     PluginTokenCreateOut,
 )
+from app.services.adapters import list_publishable_adapters
 
 ONLINE_WINDOW = timedelta(minutes=2)
 
@@ -87,7 +88,12 @@ class PluginService:
         token.revoked_at = datetime.now(UTC)
         self.db.commit()
 
-    def heartbeat(self, bearer_token: str, payload: PluginHeartbeatIn) -> PluginHeartbeatOut:
+    def authenticate(self, bearer_token: str) -> ApiToken:
+        """校验插件 Token,返回对应的 ApiToken。
+
+        插件 Token 用的是 sha256(pepper:token)，和控制台会话 Token 的
+        hmac 校验不是一回事，所以这里独立走一套，不能复用 require_current_user。
+        """
         token_hash = hash_plugin_token(bearer_token)
         now = datetime.now(UTC)
         token = (
@@ -101,6 +107,19 @@ class PluginService:
         )
         if not token:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid plugin token")
+        return token
+
+    def list_adapters(self) -> list[dict[str, object]]:
+        """列出可以下发给插件的站点适配器。
+
+        适配器是按域名匹配到具体站点的，这里返回"可执行"的定义：
+        复用哪个内置实现 + 选择器覆盖。插件拿不到采集逻辑本身——
+        那是 base 指向的内置实现负责的事。
+        """
+        return list_publishable_adapters(self.db)
+
+    def heartbeat(self, bearer_token: str, payload: PluginHeartbeatIn) -> PluginHeartbeatOut:
+        token = self.authenticate(bearer_token)
         client = self.db.query(PluginClient).filter(PluginClient.token_id == token.id).first()
         if not client:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Plugin client not found")

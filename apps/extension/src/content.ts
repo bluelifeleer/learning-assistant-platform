@@ -168,7 +168,7 @@ async function boot(): Promise<void> {
     console.info("[Learning Assistant] site paused by user", hostname);
     return;
   }
-  const adapter = pickAdapter(new URL(location.href), config.enabledAdapters, config.customAdapters)
+  const adapter = pickAdapter(new URL(location.href), config.enabledAdapters, config.customAdapters, config.serverAdapters)
     ?? (config.articleCapture ? genericArticleAdapter : null);
   if (!adapter) return;
   console.info("[Learning Assistant] adapter matched", adapter.id, location.hostname);

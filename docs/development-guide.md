@@ -71,8 +71,8 @@ apps/api
   app/exporters/*.py       纯渲染器：文档 → markdown/json/anki/pdf/zip
   app/models/entities.py   全部 ORM 模型（单文件，便于看清外键关系）
   app/schemas/*.py         Pydantic 入参/出参
-  alembic/versions/        迁移，命名 00NN_描述.py（当前 24 个）
-  tests/                   pytest，28 个文件
+  alembic/versions/        迁移，命名 00NN_描述.py（当前 25 个）
+  tests/                   pytest，29 个文件
 
 apps/console/src
   api/client.ts            所有 HTTP 调用 + 类型（单一出口，便于统一鉴权/错误处理）
@@ -81,11 +81,35 @@ apps/console/src
   navSlug.ts               导航项与 hash 路由（新增页面要同时改这里 + App.tsx + icons.tsx）
 
 apps/extension/src
-  adapters/                站点适配器（wencai 等）
+  adapters/                站点适配器（wencai 等内置实现 + remoteAdapter 服务端适配器）
   capture/                 字幕、截图、章节快照的采集实现
   ui/                      采集浮层
   safety/                  护栏（阻断支付/授权/外链等）
 ```
+
+### 站点适配器的三种来源
+
+插件挑适配器时的优先级（`adapters/registry.ts`）：**本地自定义站点 > 服务端适配器 > 内置实现**。
+
+| 来源 | 在哪配 | 存哪 | 采集逻辑从哪来 |
+|---|---|---|---|
+| 内置实现 | 代码里写死 | 无 | 插件自带的 `generic-video` / `generic-dom-course` / `wencai-school` |
+| 本地自定义站点 | 插件选项页 | `chrome.storage.local` | CSS 选择器 |
+| 服务端适配器 | 控制台「站点适配器」 | 服务端 `sites` 表 | 复用某个内置实现，选择器可覆盖 |
+
+**服务端适配器为什么不能直接下发代码**：插件只能执行自己打包进去的代码，
+所以服务端下发的是"可执行的定义"而不是采集逻辑——即 `base`（复用哪个内置实现）
+加 `selectors`（可选的选择器覆盖）。服务端只下发**启用 + 有域名规则 + 实现可执行**
+的记录，插件侧再按域名匹配。
+
+同步链路：后台心跳（每分钟）顺带 `GET /plugin/adapters` 拉取 → 写入
+`chrome.storage.local` 的 `serverAdapters`。**该键由同步流程独占写入**，
+选项页保存配置时不会写回它（否则会用旧值覆盖刚同步到的适配器）。
+
+鉴权用的是**插件 Token**（`sha256` 哈希），和控制台会话 Token（`hmac`）是两套体系，
+`/plugin/adapters` 不接受会话 Token。
+
+旧的那批垃圾章节还在。
 
 ### 三条容易踩的约定
 
@@ -101,10 +125,10 @@ apps/extension/src
 
 | 层 | 工具 | 覆盖什么 | 数量 |
 |---|---|---|---|
-| 后端 | pytest + TestClient | 接口、权限、迁移、导出/导入全流程、纯函数 | 263 测试 / 28 文件 |
-| 前端 | vitest | 纯逻辑、API 客户端（mock fetch）、页面 SSR 结构 | 181 测试 / 23 文件 |
-| 扩展 | vitest | 适配器解析、护栏、字幕/截图采集、心跳 | 21 文件 |
-| 端到端 | 🚧 Playwright | 真实浏览器里的用户路径 | 待建 |
+| 后端 | pytest + TestClient | 接口、权限、迁移、导出/导入全流程、纯函数 | 334 测试 / 29 文件 |
+| 前端 | vitest | 纯逻辑、API 客户端（mock fetch）、页面 SSR 结构 | 206 测试 / 28 文件 |
+| 扩展 | vitest | 适配器解析、护栏、字幕/截图采集、心跳 | 157 测试 / 30 文件 |
+| 端到端 | Playwright | 真实浏览器里的用户路径 | 34 用例（控制台 20 + 扩展 14） |
 
 ### 各层能测什么、不能测什么
 
@@ -195,7 +219,7 @@ e2e/
   scripts/start-api.mjs / start-console.mjs / start-site.mjs
   fixtures/site/learn/course.html      假学习站点（h1 + 章节列表 + video + 字幕）
   specs/console/{auth,courses,notes,review,quiz,search,settings,transfer}.spec.ts
-  specs/extension/{options,overlay}.spec.ts
+  specs/extension/{options,overlay,customization,adapterSync}.spec.ts
   specs/extension/fixtures.ts          launchPersistentContext 加载扩展 dist
 ```
 
@@ -207,12 +231,12 @@ e2e/
 | 课程列表/详情/筛选/归档 | 3 | 保存配置（无 Token 提示、持久化读回） | 2 |
 | 笔记列表/关键词/标签 | 2 | 浮层注入与未绑定提示 | 1 |
 | 测验作答/题目管理 | 2 | 绑定后浮层状态 | 1 |
-| 复习抽认 | 1 | | |
-| 搜索（笔记+字幕、空态） | 2 | | |
-| 设置（标题唯一、标签页、AI 预设、保存） | 3 | | |
-| 导入导出（导出→下载→预览→合并、清理入口） | 2 | | |
+| 复习抽认 | 1 | 自定义站点（选择器生效、编辑、选择器测试） | 3 |
+| 搜索（笔记+字幕、空态） | 2 | 文章页模式 / 暂停站点 / 隐私模式 | 3 |
+| 设置（标题唯一、标签页、AI 预设、保存） | 3 | 复习提醒时间、诊断检查 | 2 |
+| 导入导出（导出→下载→预览→合并、清理入口） | 2 | 控制台适配器同步到插件并生效 | 1 |
 
-合计 **25 条**。仍未覆盖：扩展的字幕上报与护栏（需要真实插件 Token 与后端联调），
+合计 **34 条**。仍未覆盖：扩展的字幕上报与护栏（需要真实插件 Token 与后端联调），
 留作后续；不要为了凑数写只断言"页面能打开"的用例。
 
 ### 约定

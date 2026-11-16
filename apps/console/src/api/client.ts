@@ -155,12 +155,19 @@ export interface NoteCreatePayload {
   tags?: string[];
 }
 
+export interface AdapterImplementation {
+  id: string;
+  name: string;
+}
+
 export interface AdapterItem {
   id: string;
   adapter_id: string;
   name: string;
   status: string;
   host_patterns: Record<string, unknown>;
+  /** 可执行定义：{base: 复用哪个内置实现, selectors: 选择器覆盖} */
+  adapter_config: Record<string, unknown>;
 }
 
 export interface AdapterSavePayload {
@@ -168,6 +175,8 @@ export interface AdapterSavePayload {
   name: string;
   status: string;
   host_patterns: Record<string, unknown>;
+  /** 可执行定义：{base: 复用哪个内置实现, selectors: 选择器覆盖} */
+  adapter_config?: Record<string, unknown>;
 }
 
 export interface ExportItem {
@@ -732,8 +741,8 @@ export async function fetchNoteImageUrl(id: string, token?: string): Promise<str
   return URL.createObjectURL(blob);
 }
 
-export async function fetchAdapters(token?: string): Promise<{ items: AdapterItem[] }> {
-  return getJson<{ items: AdapterItem[] }>("/adapters", token);
+export async function fetchAdapters(token?: string): Promise<{ items: AdapterItem[]; implementations: AdapterImplementation[] }> {
+  return getJson<{ items: AdapterItem[]; implementations: AdapterImplementation[] }>("/adapters", token);
 }
 
 export async function saveAdapter(payload: AdapterSavePayload, token?: string): Promise<AdapterItem> {

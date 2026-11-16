@@ -1,3 +1,5 @@
+import { normalizeRemoteAdapters, type RemoteAdapter } from "./adapters/remoteAdapter";
+
 export interface CustomAdapterConfig {
   id: string;
   name: string;
@@ -23,6 +25,8 @@ export interface ExtensionConfig {
   apiToken: string;
   enabledAdapters: string[];
   customAdapters: CustomAdapterConfig[];
+  /** 服务端(控制台)下发的站点适配器，由后台定时同步；没有配置时为空 */
+  serverAdapters?: RemoteAdapter[];
   /** 通用文章/文档页笔记：在没有命中学习 adapter 的页面上也挂浮层 */
   articleCapture?: boolean;
   /** 完全不注入/采集的域名 */
@@ -40,6 +44,7 @@ export const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
   apiToken: "",
   enabledAdapters: ["wencai-school", "generic-dom-course", "generic-video"],
   customAdapters: [],
+  serverAdapters: [],
   articleCapture: false,
   pausedSites: [],
   privacyMode: false,
@@ -123,6 +128,7 @@ export function normalizeExtensionConfig(value: Partial<ExtensionConfig> | null 
       ? value.enabledAdapters.filter((item): item is string => typeof item === "string")
       : DEFAULT_EXTENSION_CONFIG.enabledAdapters,
     customAdapters: normalizeCustomAdapters(value?.customAdapters),
+    serverAdapters: normalizeRemoteAdapters(value?.serverAdapters),
     articleCapture: value?.articleCapture === true,
     pausedSites: Array.isArray(value?.pausedSites)
       ? Array.from(new Set(value.pausedSites.map((item) => normalizeDomain(item)).filter(Boolean))).slice(0, 50)
@@ -134,7 +140,7 @@ export function normalizeExtensionConfig(value: Partial<ExtensionConfig> | null 
 }
 
 export async function loadExtensionConfig(): Promise<ExtensionConfig> {
-  const stored = await chrome.storage.local.get(["apiBaseUrl", "apiToken", "enabledAdapters", "customAdapters", "articleCapture", "pausedSites", "privacyMode", "reviewReminderEnabled", "reviewReminderTime"]);
+  const stored = await chrome.storage.local.get(["apiBaseUrl", "apiToken", "enabledAdapters", "customAdapters", "serverAdapters", "articleCapture", "pausedSites", "privacyMode", "reviewReminderEnabled", "reviewReminderTime"]);
   return normalizeExtensionConfig(stored as Partial<ExtensionConfig>);
 }
 
@@ -143,13 +149,19 @@ export async function saveExtensionConfig(config: ExtensionConfig): Promise<void
   if (!isValidApiBaseUrl(apiBaseUrl)) {
     throw new Error("API 地址必须以 https:// 开头，或使用本地开发地址(http://127.0.0.1、http://localhost、http://[::1])");
   }
-  await chrome.storage.local.set(normalizeExtensionConfig({ ...config, apiBaseUrl }));
+  const normalized = normalizeExtensionConfig({ ...config, apiBaseUrl });
+  // serverAdapters 由后台同步独占写入：这里若一并写回，
+  // 选项页保存会用旧值覆盖掉刚同步下来的适配器（后台每分钟同步一次，
+  // 两者会抢同一个 storage key）。
+  const { serverAdapters: _synced, ...userSettings } = normalized;
+  await chrome.storage.local.set(userSettings);
 }
 
 export async function ensureDefaultExtensionConfig(): Promise<void> {
+  // 注意：serverAdapters 是从服务端同步来的数据，不是用户设置，
+  // 所以不放进默认播种列表——否则安装/更新时会被重置成空数组。
   const stored = await chrome.storage.local.get(["apiBaseUrl", "enabledAdapters", "customAdapters", "articleCapture", "pausedSites", "privacyMode", "reviewReminderEnabled", "reviewReminderTime"]) as Partial<ExtensionConfig>;
-  const defaults: Partial<ExtensionConfig> = {};
-  if (typeof stored.apiBaseUrl !== "string" || !stored.apiBaseUrl.trim()) {
+  const defaults: Partial<ExtensionConfig> = {};  if (typeof stored.apiBaseUrl !== "string" || !stored.apiBaseUrl.trim()) {
     defaults.apiBaseUrl = DEFAULT_EXTENSION_CONFIG.apiBaseUrl;
   }
   // 只在"从未设置过"时补默认值:空数组表示用户明确关闭了全部适配器,

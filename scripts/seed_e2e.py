@@ -20,12 +20,14 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.models.entities import (  # noqa: E402
+    ApiToken,
     Chapter,
     ChapterMemo,
     Course,
     Membership,
     Note,
     Organization,
+    PluginClient,
     QuizQuestion,
     ReviewCard,
     Site,
@@ -33,10 +35,16 @@ from app.models.entities import (  # noqa: E402
     User,
 )
 from app.services.auth import hash_password  # noqa: E402
+from app.services.plugins import hash_plugin_token  # noqa: E402
 
 ADMIN_EMAIL = "e2e@example.com"
 ADMIN_PASSWORD = "e2e-password-12345"
 ORG_NAME = "E2E 空间"
+
+#: 插件用的真实 Token（插件端同步站点适配器时用它）。
+#: 扩展用例里填的 la_e2e_token 是假的——它只能测 UI 行为，
+#: 同步适配器这条链路必须真的能连上服务端，所以另给一个可用 Token。
+PLUGIN_TOKEN = "lap_e2e_plugin_token"
 
 COURSES = [
     {
@@ -84,10 +92,33 @@ def main() -> int:
         db.add(site)
         db.flush()
 
+        # 插件 Token：扩展同步站点适配器走的是插件鉴权（sha256 哈希），和控制台会话 Token 不是一套
+        plugin_token = ApiToken(
+            organization_id=organization.id,
+            user_id=None,
+            token_hash=hash_plugin_token(PLUGIN_TOKEN),
+            name="E2E 插件",
+        )
+        db.add(plugin_token)
+        db.flush()
+        db.add(PluginClient(organization_id=organization.id, token_id=plugin_token.id, name="E2E 插件"))
+
+        # 一条"控制台建的站点适配器"：按域名匹配，复用内置实现
+        db.add(
+            Site(
+                adapter_id="e2e-console-adapter",
+                name="E2E 控制台适配器",
+                host_patterns={"hosts": ["127.0.0.1"]},
+                status="enabled",
+                adapter_config={"base": "generic-dom-course", "selectors": {}},
+            )
+        )
+
         seed: dict = {
             "email": ADMIN_EMAIL,
             "password": ADMIN_PASSWORD,
             "organization": ORG_NAME,
+            "plugin_token": PLUGIN_TOKEN,
             "courses": [],
         }
 

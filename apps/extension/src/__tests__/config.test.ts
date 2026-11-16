@@ -113,6 +113,7 @@ describe("extension config", () => {
       apiToken: "token",
       enabledAdapters: ["generic-video"],
       customAdapters: [],
+      serverAdapters: [],
     });
 
     expect(set).toHaveBeenCalledWith({
@@ -126,6 +127,31 @@ describe("extension config", () => {
       reviewReminderEnabled: true,
       reviewReminderTime: "09:00",
     });
+  });
+
+  it("does not write back the adapters synced from the server", async () => {
+    const { set } = stubChromeStorage({});
+    const serverAdapters = [
+      {
+        id: "huawei-development-video",
+        name: "华为开发学习视频",
+        hosts: ["developer.huawei.com"],
+        base: "generic-video" as const,
+        selectors: {},
+      },
+    ];
+
+    await saveExtensionConfig({
+      apiBaseUrl: "https://api.example.com/v1",
+      apiToken: "token",
+      enabledAdapters: ["generic-video"],
+      customAdapters: [],
+      serverAdapters,
+    });
+
+    // serverAdapters 由后台同步独占写入：选项页保存配置时若一并写回，
+    // 会用旧值覆盖掉刚同步下来的适配器
+    expect(set).toHaveBeenCalledWith(expect.not.objectContaining({ serverAdapters }));
   });
 });
 

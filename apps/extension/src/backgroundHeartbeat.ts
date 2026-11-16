@@ -7,6 +7,8 @@ interface HeartbeatDeps {
   fetch?: (url: string, init: RequestInit) => Promise<{ ok: boolean }>;
   loadConfig?: () => Promise<ExtensionConfig>;
   extensionVersion?: string;
+  /** 拉取服务端站点适配器；失败时忽略，保留上一次同步到的结果 */
+  syncAdapters?: () => Promise<void>;
 }
 
 export async function sendBackgroundHeartbeat(deps: HeartbeatDeps = {}): Promise<void> {
@@ -30,6 +32,16 @@ export async function sendBackgroundHeartbeat(deps: HeartbeatDeps = {}): Promise
       enabled_adapters: config.enabledAdapters,
     }),
   }).catch(() => undefined);
+
+  // 心跳成功后再同步适配器：控制台里新增的站点适配器靠这条通道到达插件。
+  // 拉取失败不能让心跳整体失败，所以单独兜住异常。
+  const sync = deps.syncAdapters ?? defaultSyncAdapters;
+  await sync().catch(() => undefined);
+}
+
+async function defaultSyncAdapters(): Promise<void> {
+  const { syncServerAdapters } = await import("./serverAdapters");
+  await syncServerAdapters(await (await import("./config")).loadExtensionConfig());
 }
 
 export function registerPeriodicHeartbeat(

@@ -10,6 +10,8 @@ from app.core.deps import require_bearer_token, require_current_user, require_ow
 from app.db.session import get_db
 from app.models.entities import User
 from app.schemas.plugins import (
+    PluginAdapterItem,
+    PluginAdapterListOut,
     PluginHeartbeatIn,
     PluginHeartbeatOut,
     PluginStatusOut,
@@ -97,3 +99,17 @@ def plugin_heartbeat(
     service: PluginService = Depends(get_plugin_service),
 ) -> PluginHeartbeatOut:
     return service.heartbeat(token, payload)
+
+
+@router.get("/plugin/adapters", response_model=PluginAdapterListOut)
+def plugin_adapters(
+    token: str = Depends(require_bearer_token),
+    service: PluginService = Depends(get_plugin_service),
+) -> PluginAdapterListOut:
+    """插件拉取可用的站点适配器。
+
+    走插件 Token 鉴权（和控制台会话 Token 是两套体系，插件手上只有插件 Token）。
+    适配器在这里被"编译"成插件能执行的形式：复用哪个内置实现 + 选择器覆盖。
+    """
+    service.authenticate(token)
+    return PluginAdapterListOut(items=[PluginAdapterItem(**item) for item in service.list_adapters()])
