@@ -246,6 +246,11 @@ export function Adapters() {
           <p className="hint">
             插件只会执行自己内置的采集逻辑，这里选一个内置实现来复用。下面的选择器可以覆盖它的默认规则，留空则沿用内置实现。
           </p>
+          {!selectors.chapter ? (
+            <p className="form-error">
+              未填写「章节列表选择器」：插件会退回内置实现的通用启发式去猜测章节，在门户站上可能把导航栏、页脚链接等整站元素当成章节。建议至少填写章节列表选择器。
+            </p>
+          ) : null}
           {SELECTOR_FIELDS.map((field) => (
             <label className="modal-field" key={field.key}>
               <span>{field.label}（可选）</span>

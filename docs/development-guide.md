@@ -109,6 +109,29 @@ apps/extension/src
 鉴权用的是**插件 Token**（`sha256` 哈希），和控制台会话 Token（`hmac`）是两套体系，
 `/plugin/adapters` 不接受会话 Token。
 
+### 章节采集：为什么门户站会抓到整站菜单
+
+`generic-dom-course` 的章节启发式是"页面上所有 `li` / `[role='treeitem'] / `.chapter` /
+`.section`"。在华为开发者学堂这种门户站上，导航项、页脚工具链接也都是 `li`，
+于是会采集出上百条"章节"（工具名、语言切换、导航项全在里面）。
+
+两道防线：
+
+1. **内置实现的护栏**（`adapters/genericDomCourse.ts`）：沿祖先链向上找，
+   命中导航/页脚特征（nav/menu/footer/header/breadcrumb…）就排除。
+   但向上查找时**一旦命中课程目录容器（chapter/catalog/lesson/course…）就停**——
+   真实站点的目录容器自己也叫 `menu`（华为是 `div.menu.navigation-bar-mooc`），
+   一刀切会把真章节误伤。
+2. **配选择器**：控制台里给适配器填「章节列表选择器」，直接指定目录容器，
+   不走启发式。控制台表单在没填该选择器时会给出提醒。
+
+注意华为的目录是 `div.chapter-items > div.level2`（**不是 `li`**），所以选择器要写
+`.chapter-items .level2 .name`，写 `.chapter-items li` 是抓不到的。
+
+### 章节是"快照"语义，不是只增不减
+
+采集快照时，服务端会**删掉本次快照里已不存在的旧章节**（`capture.py::_prune_chapters`）。
+否则"上次采集抓错了"的章节会永远挂在课程上：改好选择器重新采集后，
 旧的那批垃圾章节还在。
 
 ### 三条容易踩的约定

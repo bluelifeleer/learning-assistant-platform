@@ -25,6 +25,7 @@ from app.models.entities import (
     VideoCaptureEvent,
     VideoSession,
 )
+from app.schemas.ai import AskAnswerOut, AskRequestIn
 from app.schemas.capture import (
     CaptureAskIn,
     CaptureTranslateIn,
@@ -36,7 +37,6 @@ from app.schemas.capture import (
     TranscriptSegmentIn,
     VideoEventIn,
 )
-from app.schemas.ai import AskAnswerOut, AskRequestIn
 from app.services import ai_qa, ai_tasks, llm
 from app.services.plugins import hash_plugin_token
 from app.services.review import build_review_card, utc_now
@@ -168,6 +168,29 @@ class CaptureService:
         for child in chapter_in.children:
             self._upsert_chapter(course, child, parent_id=chapter.id)
 
+    def _prune_chapters(self, course: Course, payload: CourseSnapshotIn) -> int:
+        """删掉本次快照里已不存在的章节。
+
+        章节只增不减会让"上一次采集错了"永久留存：比如站点结构变了、
+        或之前的采集规则把整站导航当成了章节，改好规则重新采集后，
+        旧的那批垃圾章节仍然挂在课程目录里。这里以本次快照为准做差集清理。
+        """
+        def collect(items: list[ChapterSnapshotIn]) -> set[str]:
+            ids: set[str] = set()
+            for item in items:
+                ids.add(item.external_chapter_id)
+                ids |= collect(item.children)
+            return ids
+
+        current_ids = collect(payload.chapters)
+        existing = self.db.query(Chapter).filter(Chapter.course_id == course.id).all()
+        stale = [chapter for chapter in existing if chapter.external_chapter_id not in current_ids]
+        for chapter in stale:
+            self.db.delete(chapter)
+        if stale:
+            self.db.flush()
+        return len(stale)
+
     def accept_course_snapshot(self, bearer_token: str, payload: CourseSnapshotIn) -> dict[str, str]:
         organization_id = self._organization_id_for_plugin_token(bearer_token)
         site = self._upsert_site(payload)
@@ -186,6 +209,8 @@ class CaptureService:
         self.db.flush()
         for chapter in payload.chapters:
             self._upsert_chapter(course, chapter)
+        # 快照里没有的旧章节要清掉：采集规则改对之后，之前抓错的章节不该一直挂着
+        self._prune_chapters(course, payload)
         self.db.commit()
         return {"status": "accepted", "external_course_id": payload.external_course_id, "course_id": course.id}
 
