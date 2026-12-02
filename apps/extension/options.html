@@ -36,13 +36,13 @@
           <h2>启用的网站 adapter</h2>
           <div id="adapterList"></div>
           <label class="adapter-option"><input id="articleCapture" type="checkbox" /> 文章 / 文档页笔记（任意网页，包括非视频资料）</label>
-          <p class="hint">开启后，未命中学习站点的普通网页也会挂浮层，便于划词记笔记。Chrome 自带 PDF 查看器无法注入脚本，PDF 文字层暂不支持。</p>
+          <p class="hint">开启后，未命中学习站点的普通网页也会挂浮层，便于划词记笔记。控制台已配置域名时，只在这些域名上生效。Chrome 自带 PDF 查看器无法注入脚本，PDF 文字层暂不支持。</p>
           <label>暂停采集的站点（每行一个域名）<textarea id="pausedSites" rows="3" placeholder="例如 private.example.com"></textarea></label>
           <label class="adapter-option"><input id="privacyMode" type="checkbox" /> 隐私模式：禁用截图存证（笔记与字幕采集不受影响）</label>
         </section>
         <section>
           <h2>控制台站点适配器</h2>
-          <p class="hint">在控制台「系统设置 → 站点适配器」里维护的公共适配器，团队共享。按域名规则匹配站点，复用内置实现采集，必要时可用选择器覆盖。</p>
+          <p class="hint">在控制台「系统设置 → 站点适配器」里维护的公共适配器，团队共享。同步后插件只在这些域名上监听；其它网站不再套用内置规则。本机自定义站点仍然单独生效。选择器可覆盖内置实现的默认规则。</p>
           <div id="serverAdapterList"></div>
           <button id="syncAdapters" type="button" style="background:#5b6b7d">立即同步</button>
           <p id="syncStatus" class="hint"></p>

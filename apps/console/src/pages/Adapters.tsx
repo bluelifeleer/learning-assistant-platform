@@ -161,7 +161,7 @@ export function Adapters() {
           <h2>站点适配器</h2>
           <button type="button" className="primary-button" onClick={openCreate}>新增适配器</button>
         </div>
-        <p>维护可被插件启用的公共 adapter，按域名规则匹配不同学习平台。插件会定期同步这里的配置。</p>
+        <p>维护可被插件启用的公共 adapter。这里的域名是插件允许监听的范围：同步后只采集这些域名，其它网站不再被内置规则监听。插件会定期同步这里的配置。</p>
         {message ? <p>{message}</p> : null}
       </article>
       <article className="panel">

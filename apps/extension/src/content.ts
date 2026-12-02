@@ -1,9 +1,8 @@
 import { CaptureClient, CaptureRequestError } from "./capture/client";
 import { mapChapterForSnapshot } from "./capture/snapshotChapters";
-import { genericArticleAdapter } from "./adapters/genericArticle";
 import { enqueueOfflineCapture, pendingOfflineCount } from "./offlineQueue";
 import { installScreenshotEditHost, requestScreenshotEditFromTop } from "./screenshotBridge";
-import { pickAdapter } from "./adapters/registry";
+import { isAllowedByServerDomainFilter, resolveListeningAdapter } from "./adapters/registry";
 import { isValidApiBaseUrl, loadExtensionConfig, type ExtensionConfig } from "./config";
 import { registerContentScriptPing } from "./contentPing";
 import { overlayMountPlan } from "./framePolicy";
@@ -160,17 +159,29 @@ function installShortcuts(overlay: AssistantOverlay): () => void {
 }
 
 async function boot(): Promise<void> {
-  installScreenshotEditHost();
   const config = await loadExtensionConfig();
-  const hostname = location.hostname;
+  const pageUrl = new URL(location.href);
+  const hostname = pageUrl.hostname;
   const paused = (config.pausedSites ?? []).some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
   if (paused) {
     console.info("[Learning Assistant] site paused by user", hostname);
     return;
   }
-  const adapter = pickAdapter(new URL(location.href), config.enabledAdapters, config.customAdapters, config.serverAdapters)
-    ?? (config.articleCapture ? genericArticleAdapter : null);
-  if (!adapter) return;
+  const serverAdapters = config.serverAdapters ?? [];
+  const adapter = resolveListeningAdapter(
+    pageUrl,
+    config.enabledAdapters,
+    config.customAdapters,
+    serverAdapters,
+    config.articleCapture === true,
+  );
+  if (!adapter) {
+    if (!isAllowedByServerDomainFilter(pageUrl, serverAdapters)) {
+      console.info("[Learning Assistant] site outside server domain filter", hostname);
+    }
+    return;
+  }
+  installScreenshotEditHost();
   console.info("[Learning Assistant] adapter matched", adapter.id, location.hostname);
   // 上报到 API 的页面 URL 只保留 origin+pathname,避免 query/fragment 中可能携带的 token 被采集
   const reportPageUrl = location.origin + location.pathname;
@@ -458,14 +469,37 @@ async function boot(): Promise<void> {
     }, 1500);
   }
 
-  // 选项页改了 token / API 地址后,已经打开的标签页要立刻生效,否则用户必须手动刷新学习页面
+  // 选项页改了 token / API 地址后,已经打开的标签页要立刻生效,否则用户必须手动刷新学习页面。
+  // 服务端域名同步下来后,已经在听的其它网站也要马上停,不能等用户手动刷新。
+  let pageStopped = false;
+  let releasePage: (() => void) | undefined;
   if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== "local") return;
-      if (!("apiToken" in changes) && !("apiBaseUrl" in changes)) return;
+      const affectsListening = "serverAdapters" in changes || "pausedSites" in changes || "enabledAdapters" in changes || "customAdapters" in changes || "articleCapture" in changes;
+      const affectsClient = "apiToken" in changes || "apiBaseUrl" in changes;
+      if (!affectsListening && !affectsClient) return;
       void loadExtensionConfig().then((next) => {
-        client = buildClient(next);
-        overlay?.update({ status: client ? "插件配置已更新" : "插件配置不完整，已停止上报" });
+        if (pageStopped) return;
+        if (affectsListening) {
+          const nextPaused = (next.pausedSites ?? []).some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+          const nextAdapter = resolveListeningAdapter(
+            pageUrl,
+            next.enabledAdapters,
+            next.customAdapters,
+            next.serverAdapters ?? [],
+            next.articleCapture === true,
+          );
+          if (nextPaused || !nextAdapter) {
+            console.info("[Learning Assistant] stopped listening after config change", hostname);
+            releasePage?.();
+            return;
+          }
+        }
+        if (affectsClient) {
+          client = buildClient(next);
+          overlay?.update({ status: client ? "插件配置已更新" : "插件配置不完整，已停止上报" });
+        }
       });
     });
   }
@@ -502,6 +536,7 @@ async function boot(): Promise<void> {
   let snapshotChapterCount = course?.chapters.length ?? 0;
   let lastSnapshotCheckAt = 0;
   const maybeRefreshSnapshot = (): void => {
+    if (pageStopped) return;
     const now = Date.now();
     if (now - lastSnapshotCheckAt < 2000) return;
     lastSnapshotCheckAt = now;
@@ -527,6 +562,7 @@ async function boot(): Promise<void> {
   };
 
   const reportVideoSource = (eventType: "video-source" | "play" | "progress"): void => {
+    if (pageStopped) return;
     const videoSource = adapter.extractVideoSource(document);
     // video-source 是专门上报播放源的事件,拿不到就跳过;
     // play / progress 主要用于记录学习时长,播放源缺失不应阻断上报
@@ -669,6 +705,7 @@ async function boot(): Promise<void> {
     chapterId: string | undefined,
     now = Date.now(),
   ): void => {
+    if (pageStopped) return;
     if (!transcript || transcript.text === lastTranscriptText) return;
     // 字幕节点按行刷新,body 上的 characterData 监听触发非常频繁,做 1s 节流
     if (now - lastTranscriptAt < 1000) return;
@@ -706,13 +743,22 @@ async function boot(): Promise<void> {
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
+  let stopping = false;
   const shutdown = (): void => {
-    // 收尾最后一句,不然每章最后一条字幕会丢
+    if (pageStopped || stopping) return;
+    stopping = true;
+    // 先把最后一句和最后一次进度发出去,再标记停止,避免这次收尾被 pageStopped 拦下
     flushWatched(true);
     flushTranscript(video?.currentTime);
     reportVideoSource("progress");
+    pageStopped = true;
     stopProgressReporting();
     observer.disconnect();
+  };
+  releasePage = (): void => {
+    shutdown();
+    teardownOverlay();
+    client = undefined;
   };
   window.addEventListener("pagehide", shutdown);
   window.addEventListener("beforeunload", shutdown);

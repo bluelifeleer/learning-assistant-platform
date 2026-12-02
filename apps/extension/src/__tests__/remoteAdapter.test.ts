@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { genericVideoAdapter } from "../adapters/genericVideo";
 import { createRemoteAdapter, matchesHostPattern, normalizeRemoteAdapters, type RemoteAdapter } from "../adapters/remoteAdapter";
-import { pickAdapter } from "../adapters/registry";
+import { isAllowedByServerDomainFilter, pickAdapter, resolveListeningAdapter } from "../adapters/registry";
 
 const remote: RemoteAdapter = {
   id: "huawei-development-video",
@@ -123,6 +123,64 @@ describe("adapter selection with server adapters", () => {
     };
     const adapter = pickAdapter(new URL("https://developer.huawei.com/course/1"), ["generic-video"], [localCustom], [remote]);
     expect(adapter?.id).toBe("custom-local");
+  });
+
+  it("does not let built-in adapters listen outside the server domain list", () => {
+    const enabled = ["generic-video", "generic-dom-course", "wencai-school"];
+    expect(pickAdapter(new URL("https://training.example.com/lesson/1"), enabled, [], [remote])).toBeNull();
+    expect(pickAdapter(new URL("https://learning.wencaischool.net/openlearning/console/"), enabled, [], [remote])).toBeNull();
+    expect(pickAdapter(new URL("https://developer.huawei.com/course/1"), enabled, [], [remote])?.id).toBe("huawei-development-video");
+  });
+
+  it("still uses built-in adapters when the server has not configured any domain", () => {
+    const adapter = pickAdapter(new URL("https://training.example.com/lesson/1"), ["generic-video"], [], []);
+    expect(adapter?.id).toBe("generic-video");
+  });
+
+  it("keeps a local custom site even when it is outside the server domain list", () => {
+    const localCustom = {
+      id: "custom-local",
+      name: "本地站点",
+      domain: "school.example.com",
+      courseSelector: "h1",
+      chapterSelector: "li",
+    };
+    const adapter = pickAdapter(
+      new URL("https://school.example.com/lesson/1"),
+      ["generic-video"],
+      [localCustom],
+      [remote],
+    );
+    expect(adapter?.id).toBe("custom-local");
+  });
+
+  it("does not use article capture on sites outside the server domain list", () => {
+    const outside = resolveListeningAdapter(
+      new URL("https://docs.example.com/guide"),
+      ["generic-video"],
+      [],
+      [remote],
+      true,
+    );
+    const inside = resolveListeningAdapter(
+      new URL("https://developer.huawei.com/docs/guide"),
+      [],
+      [],
+      [remote],
+      true,
+    );
+    const withoutServerDomains = resolveListeningAdapter(
+      new URL("https://docs.example.com/guide"),
+      [],
+      [],
+      [],
+      true,
+    );
+    expect(outside).toBeNull();
+    expect(inside?.id).toBe("huawei-development-video");
+    expect(withoutServerDomains?.id).toBe("generic-article");
+    expect(isAllowedByServerDomainFilter(new URL("https://news.example.com/"), [])).toBe(true);
+    expect(isAllowedByServerDomainFilter(new URL("https://news.example.com/"), [remote])).toBe(false);
   });
 
   it("ignores server adapters pointing at an unknown implementation", () => {
